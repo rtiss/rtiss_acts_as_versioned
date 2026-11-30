@@ -40,8 +40,16 @@ module ActiveRecord
         # Writes the deletion version (after_destroy callback).
         # The version is built from the in-memory state of the record at this point, so attributes assigned in a
         # before_destroy callback (e.g. who deleted the record) are stored in the deletion version.
+        #
+        # Rails runs the destroy callbacks even if nothing was deleted. No deletion version is written then:
+        # * the record was already destroyed (destroy called twice on the same instance), or
+        # * the DELETE affected no row, because another process deleted the record in the meantime.
+        # Fail-open: only an explicit "nothing deleted" suppresses the version, so a deletion is never lost
+        # if the information is missing.
         def set_deleted_flag
           return if self.id.nil?
+          return if @destroying_persisted_record == false
+          return if @destroyed_rows == 0
 
           rev = self.class.versioned_class.new
           clone_versioned_model(self, rev)
@@ -231,6 +239,22 @@ module ActiveRecord
         # Gets the next available version for the current record, or 1 for a new record
         def next_version
           (new_record? ? 0 : versions.calculate(:maximum, version_column).to_i) + 1
+        end
+
+        # before_destroy callback, see set_deleted_flag. A destroyed record is no longer persisted, so a second
+        # destroy of the same instance deletes nothing.
+        def remember_destroying_persisted_record
+          @destroying_persisted_record = persisted?
+          @destroyed_rows = nil
+        end
+
+        private
+
+        # Overrides ActiveRecord::Persistence#destroy_row (private Rails API, also overridden by
+        # ActiveRecord::Locking::Optimistic) to remember how many rows the DELETE affected, see set_deleted_flag.
+        # If Rails ever stops calling this method, @destroyed_rows stays nil and deletions are versioned as before.
+        def destroy_row
+          @destroyed_rows = super
         end
 
         module ClassMethods

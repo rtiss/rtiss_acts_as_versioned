@@ -249,6 +249,53 @@ class TissTest < ActiveSupport::TestCase
     assert_equal(-1, object.highest_version)
   end
 
+  # Rails runs the destroy callbacks again, but nothing is deleted
+  def test_destroy_twice_writes_one_deletion_version
+    object = create_object('Twice')
+    object.destroy
+    assert_nothing_raised { object.destroy }
+
+    assert_equal [false, true], versions_of(object.id).map(&:deleted_in_original_table)
+  end
+
+  # the second process waits for the row lock, its DELETE then affects no row
+  def test_concurrent_destroy_writes_one_deletion_version
+    object = create_object('Concurrent')
+    first = GoodThing.find(object.id)
+    second = GoodThing.find(object.id)
+
+    first.destroy
+    assert_nothing_raised { second.destroy }
+
+    assert_equal [false, true], versions_of(object.id).map(&:deleted_in_original_table)
+  end
+
+  def test_destroy_unsaved_record_with_id_writes_no_version
+    object = GoodThing.new(name: 'Never saved', id: 987_654)
+    assert_nothing_raised { object.destroy }
+    assert_empty versions_of(987_654)
+  end
+
+  # fail-open: without the information from destroy_row the deletion is versioned as before
+  def test_deletion_version_is_written_without_destroy_row_information
+    object = create_object('Fail open')
+    object.define_singleton_method(:destroy_row) { self.class.where(id: id).delete_all }
+    object.destroy
+
+    assert_not GoodThing.exists?(object.id)
+    assert_equal [false, true], versions_of(object.id).map(&:deleted_in_original_table)
+  end
+
+  def test_deletion_version?
+    object = create_object('Deletion version')
+    object.update!(why_good: 'changed')
+    object.destroy
+    GoodThing.restore_deleted(object.id)
+
+    # versions: create, update, deletion, restore
+    assert_equal [false, false, true, false], versions_of(object.id).map(&:deletion_version?)
+  end
+
   private
 
   def create_object(name)
@@ -312,6 +359,10 @@ class TissTest < ActiveSupport::TestCase
 
   def restore_record(id)
     GoodThing.restore_deleted(id)
+  end
+
+  def versions_of(id)
+    GoodThing::Version.where(good_thing_id: id).order(:version).to_a
   end
 
   def restored_record_available_in_original_table?(id)

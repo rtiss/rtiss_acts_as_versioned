@@ -74,4 +74,14 @@ class CallbacksTest < ActiveSupport::TestCase
     assert_not AuditedThing.exists?(record.id)
     assert_equal false, AuditedThing.last_validated.restoring?
   end
+
+  def test_deletion_version_is_visible_in_before_create_of_the_version
+    record = AuditedThing.create!(name: 'Sun')
+    record.update!(name: 'Moon')
+    record.destroy
+    AuditedThing.restore_deleted(record.id)
+
+    # versions: create, update, deletion, restore
+    assert_equal [false, false, true, false], AuditedThing.deletion_version_seen_in_before_create
+  end
 end

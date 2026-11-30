@@ -216,6 +216,7 @@ module ActiveRecord #:nodoc:
             before_save  :set_new_version
             after_save   :save_version
             after_save   :clear_old_versions
+            before_destroy :remember_destroying_persisted_record
             after_destroy :set_deleted_flag
 
             unless options[:if_changed].nil?
@@ -316,6 +317,13 @@ module ActiveRecord #:nodoc:
 
             def record_restored_from_version
               self.read_attribute(self.original_class.record_restored_column)
+            end
+
+            # True for the version written when the original record was destroyed.
+            # Lets the application tell a deletion version apart in its own callbacks (e.g. record the deleting
+            # user instead of the value copied from the record), without knowing the flag column name.
+            def deletion_version?
+              self.read_attribute(self.original_class.deleted_in_original_table_flag) == true
             end
 
             def original_record_exists?

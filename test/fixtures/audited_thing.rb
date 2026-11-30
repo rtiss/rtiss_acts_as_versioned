@@ -27,9 +27,16 @@ class AuditedThing < ActiveRecord::Base
   # in memory only: the deletion version is built from this state
   before_destroy { self.changed_by = current_user }
 
+  # deletion_version? as seen by each before_create callback of the version class, in call order
+  cattr_accessor :deletion_version_seen_in_before_create, default: []
+
+  # version records are ActiveRecord models too: an application can hook into their creation
+  self::Version.before_create { AuditedThing.deletion_version_seen_in_before_create << deletion_version? }
+
   def self.reset_test_state!
     self.current_user = nil
     self.restoring_seen_in_before_create = []
+    self.deletion_version_seen_in_before_create = []
     self.reject_saves = false
     self.last_validated = nil
   end

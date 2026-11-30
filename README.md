@@ -69,6 +69,25 @@ without an extra `UPDATE` of the record. Use this e.g. to record who deleted it:
 before_destroy { self.changed_by = Current.user_id }   # ends up in the deletion version only
 ```
 
+Alternatively, without touching the original record, hook into the version itself:
+`Version#deletion_version?` is `true` for the deletion version (also inside its own callbacks).
+
+```ruby
+Page::Version.before_create { self.changed_by = Current.user_id if deletion_version? }
+```
+
+Rails runs the destroy callbacks even if nothing is deleted. In that case **no** deletion version is
+written:
+
+* `destroy` is called a second time on an already destroyed instance (e.g. after a `has_one`
+  `dependent: :destroy` already removed it);
+* the `DELETE` affects no row because another process deleted the record in the meantime
+  (on Oracle the second process waits for the row lock, then deletes nothing).
+
+Only an explicit "nothing deleted" suppresses the version. The row count comes from overriding
+ActiveRecord's private `destroy_row`; if a future Rails version stops calling it, deletions are
+versioned as before (fail-open), and `test/tiss_test.rb` detects it.
+
 ### 3. Restoring destroyed records
 
 New methods let you bring a destroyed record back from its history:
@@ -126,6 +145,7 @@ The history therefore has no gaps and is append-only (an audit trail).
   `Page::Version.ordered` or `page.versions.ordered`.
 * `Version.currently_deleted` – scope with the deletion versions of all records that are deleted and
   not restored, one per record (the newest version of the record is a deletion).
+* `Version#deletion_version?` – `true` for the version written by `destroy`.
 
 ### 7. Other changes
 
